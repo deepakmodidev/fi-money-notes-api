@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Notes API</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: monospace; max-width: 700px; margin: 0 auto; padding: 1rem; }
+        h1 { margin-bottom: 1rem; }
+        h2 { margin: 1.5rem 0 0.5rem; }
+        input, textarea { width: 100%; padding: 0.5rem; border: 2px solid #000; margin-bottom: 0.5rem; font-family: monospace; }
+        textarea { height: 120px; resize: vertical; }
+        button { padding: 0.5rem 1rem; border: 2px solid #000; background: #000; color: #fff; cursor: pointer; font-family: monospace; margin-right: 0.25rem; margin-bottom: 0.25rem; }
+        button:hover { background: #fff; color: #000; }
+        button.outline { background: #fff; color: #000; }
+        button.outline:hover { background: #000; color: #fff; }
+        .note { border: 2px solid #000; padding: 0.75rem; margin-bottom: 0.5rem; cursor: pointer; }
+        .note:hover { background: #000; color: #fff; }
+        .note h3 { margin-bottom: 0.25rem; }
+        .note small { opacity: 0.6; }
+        .hidden { display: none; }
+        .row { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; }
+        .row > * { flex: 1; }
+        #toast { position: fixed; bottom: 1rem; right: 1rem; padding: 0.5rem 1rem; border: 2px solid #000; background: #fff; display: none; }
+        hr { border: 1px solid #000; margin: 1rem 0; }
+    </style>
+</head>
+<body>
+
+<!-- AUTH -->
+<div id="auth">
+    <h1>Notes API</h1>
+    <input type="email" id="email" placeholder="email" value="test@example.com">
+    <input type="password" id="password" placeholder="password" value="password123">
+    <div>
+        <button onclick="doAuth('login')">Login</button>
+        <button class="outline" onclick="doAuth('register')">Register</button>
+    </div>
+</div>
+
+<!-- APP -->
+<div id="app" class="hidden">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h1>My Notes</h1>
+        <div>
+            <button onclick="showEditor()">+ New</button>
+            <button class="outline" onclick="showTrash()">Trash</button>
+            <button class="outline" onclick="logout()">Logout</button>
+        </div>
+    </div>
+    <hr>
+    <div id="notes"></div>
+    <div id="trash-section" class="hidden">
+        <hr>
+        <h2>Trash</h2>
+        <div id="trash-list"></div>
+    </div>
+    <hr>
+    <div style="display:flex;gap:1rem;">
+        <a href="/about" target="_blank" style="color:#000">About</a>
+        <a href="/openapi.json" target="_blank" style="color:#000">OpenAPI Spec</a>
+        <a href="/docs" target="_blank" style="color:#000">Swagger UI</a>
+    </div>
+</div>
+
+<!-- EDITOR -->
+<div id="editor" class="hidden">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 id="editor-heading">New Note</h2>
+        <button class="outline" onclick="closeEditor()">✕ Close</button>
+    </div>
+    <hr>
+    <input type="text" id="ed-title" placeholder="Title">
+    <textarea id="ed-content" placeholder="Content"></textarea>
+    <div>
+        <button onclick="saveNote()">Save</button>
+        <button class="outline" id="btn-del" onclick="deleteNote()">Delete</button>
+        <button class="outline" id="btn-share" onclick="showShare()">Share</button>
+        <button class="outline" id="btn-hist" onclick="showHistory()">History</button>
+    </div>
+
+    <!-- SHARE -->
+    <div id="share-box" class="hidden">
+        <hr>
+        <h2>Share</h2>
+        <input type="email" id="share-email" placeholder="user@example.com">
+        <button onclick="doShare()">Share</button>
+    </div>
+
+    <!-- HISTORY -->
+    <div id="history-box" class="hidden">
+        <hr>
+        <h2>Version History</h2>
+        <div id="history-list"></div>
+    </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+let TOKEN = localStorage.getItem('t');
+let NOTE_ID = null;
+
+async function api(path, method='GET', body=null) {
+    const h = {'Content-Type':'application/json'};
+    if (TOKEN) h['Authorization'] = 'Bearer ' + TOKEN;
+    const r = await fetch(path, {method, headers: h, body: body ? JSON.stringify(body) : null});
+    if (r.status === 204) return null;
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.message || 'Error');
+    return d;
+}
+
+function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.style.display = 'block';
+    setTimeout(() => t.style.display = 'none', 2500);
+}
+
+function show(id) {
+    ['auth','app','editor'].forEach(s => document.getElementById(s).classList.add('hidden'));
+    document.getElementById(id).classList.remove('hidden');
+}
+
+async function doAuth(mode) {
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+    try {
+        if (mode === 'register') { await api('/register','POST',{email,password}); toast('Registered'); }
+        const d = await api('/login','POST',{email,password});
+        TOKEN = d.access_token; localStorage.setItem('t', TOKEN);
+        show('app'); loadNotes();
+    } catch(e) { toast(e.message); }
+}
+
+function logout() { TOKEN=null; localStorage.removeItem('t'); show('auth'); }
+
+async function loadNotes() {
+    try {
+        const notes = await api('/notes');
+        document.getElementById('notes').innerHTML = notes.length === 0
+            ? '<p>No notes yet.</p>'
+            : notes.map(n => `<div class="note" onclick="openNote('${n.id}')"><h3>${n.title}</h3><p>${n.content.substring(0,100)}</p><small>${new Date(n.updated_at).toLocaleString()}</small></div>`).join('');
+    } catch(e) { toast(e.message); }
+}
+
+function showEditor(id) {
+    NOTE_ID = null;
+    document.getElementById('ed-title').value = '';
+    document.getElementById('ed-content').value = '';
+    document.getElementById('editor-heading').textContent = 'New Note';
+    document.getElementById('btn-del').classList.add('hidden');
+    document.getElementById('btn-share').classList.add('hidden');
+    document.getElementById('btn-hist').classList.add('hidden');
+    document.getElementById('share-box').classList.add('hidden');
+    document.getElementById('history-box').classList.add('hidden');
+    show('editor');
+}
+
+async function openNote(id) {
+    try {
+        const n = await api('/notes/'+id);
+        NOTE_ID = id;
+        document.getElementById('ed-title').value = n.title;
+        document.getElementById('ed-content').value = n.content;
+        document.getElementById('editor-heading').textContent = 'Edit Note';
+        document.getElementById('btn-del').classList.remove('hidden');
+        document.getElementById('btn-share').classList.remove('hidden');
+        document.getElementById('btn-hist').classList.remove('hidden');
+        document.getElementById('share-box').classList.add('hidden');
+        document.getElementById('history-box').classList.add('hidden');
+        show('editor');
+    } catch(e) { toast(e.message); }
+}
+
+function closeEditor() { show('app'); loadNotes(); }
+
+async function saveNote() {
+    const title = document.getElementById('ed-title').value;
+    const content = document.getElementById('ed-content').value;
+    try {
+        if (NOTE_ID) { await api('/notes/'+NOTE_ID,'PUT',{title,content}); toast('Updated'); }
+        else { await api('/notes','POST',{title,content}); toast('Created'); }
+        closeEditor();
+    } catch(e) { toast(e.message); }
+}
+
+async function deleteNote() {
+    if (!confirm('Delete this note?')) return;
+    try { await api('/notes/'+NOTE_ID,'DELETE'); toast('Deleted'); closeEditor(); }
+    catch(e) { toast(e.message); }
+}
+
+function showShare() { document.getElementById('share-box').classList.toggle('hidden'); }
+
+async function doShare() {
+    const email = document.getElementById('share-email').value;
+    try { await api('/notes/'+NOTE_ID+'/share','POST',{share_with_email:email}); toast('Shared with '+email); }
+    catch(e) { toast(e.message); }
+}
+
+async function showHistory() {
+    const box = document.getElementById('history-box');
+    box.classList.toggle('hidden');
+    if (!box.classList.contains('hidden')) {
+        try {
+            const h = await api('/notes/'+NOTE_ID+'/history');
+            document.getElementById('history-list').innerHTML = h.length === 0
+                ? '<p>No history.</p>'
+                : h.map(v => `<div class="note"><strong>v${v.version}</strong> — ${v.title}<br><p>${v.content}</p><small>${new Date(v.created_at).toLocaleString()}</small><br><button onclick="restoreVersion(${v.version})" style="margin-top:0.5rem">Restore this version</button></div>`).join('');
+        } catch(e) { toast(e.message); }
+    }
+}
+
+async function showTrash() {
+    const box = document.getElementById('trash-section');
+    box.classList.toggle('hidden');
+    if (!box.classList.contains('hidden')) {
+        try {
+            const notes = await api('/notes/trash');
+            document.getElementById('trash-list').innerHTML = notes.length === 0
+                ? '<p>Trash is empty.</p>'
+                : notes.map(n => `<div class="note"><h3>${n.title}</h3><p>${n.content.substring(0,100)}</p><small>Deleted: ${new Date(n.deleted_at).toLocaleString()}</small><br><button onclick="restoreNote('${n.id}')" style="margin-top:0.5rem">Restore</button></div>`).join('');
+        } catch(e) { toast(e.message); }
+    }
+}
+
+async function restoreNote(id) {
+    try { await api('/notes/'+id+'/restore','POST'); toast('Restored'); showTrash(); loadNotes(); }
+    catch(e) { toast(e.message); }
+}
+
+async function restoreVersion(version) {
+    if (!confirm('Restore to version ' + version + '?')) return;
+    try {
+        const note = await api('/notes/'+NOTE_ID+'/restore/'+version,'POST');
+        document.getElementById('ed-title').value = note.title;
+        document.getElementById('ed-content').value = note.content;
+        toast('Restored to v' + version);
+        showHistory();
+    } catch(e) { toast(e.message); }
+}
+
+// Init
+if (TOKEN) { show('app'); loadNotes(); } else { show('auth'); }
+</script>
+</body>
+</html>
